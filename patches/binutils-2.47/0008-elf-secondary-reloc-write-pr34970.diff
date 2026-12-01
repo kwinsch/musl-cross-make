@@ -1,0 +1,44 @@
+bfd/ELF: fix writing of secondary reloc sections (PR binutils/34970, 1 of 2)
+
+A typo introduced in 2.47 ("bfd: move sec_info from ELF to general
+section struct") made _bfd_elf_write_secondary_reloc_section look up the
+wrong internal relocations. Together with 0009 this fixes strip/objcopy
+corrupting the relocations of kernel livepatch modules (.klp.rela.*
+sections came out as SHT_SECONDARY_RELOC with sh_link/sh_info zeroed).
+
+Upstream fix by Antoine Damhet, on the binutils-2_47-branch as commit
+a18e9a7ed306dcde18dbf3cacbcaa2fb17077a3e (2026-11-16); in no release.
+Applies to 2.47 unchanged. Drop when moving to binutils 2.47.1 or later.
+
+From a18e9a7ed306dcde18dbf3cacbcaa2fb17077a3e Mon Sep 17 00:00:00 2001
+From: Antoine Damhet <adamhet@scaleway.com>
+Date: Mon, 16 Nov 2026 08:33:28 +0100
+Subject: [PATCH] bfd/ELF: Fix writing of secondary reloc sections
+
+Commit eb92a17c47ea ("bfd: move sec_info from ELF to general section
+struct") introduced a typo in '_bfd_elf_write_secondary_reloc_section'
+that made the internal relocations of secondary reloc sections
+incorrectly looked up.
+
+Bug: https://sourceware.org/bugzilla/show_bug.cgi?id=34970
+Signed-off-by: Antoine Damhet <adamhet@scaleway.com>
+---
+ bfd/elf.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/bfd/elf.c b/bfd/elf.c
+index 6c31dabae63..ace602481b6 100644
+--- a/bfd/elf.c
++++ b/bfd/elf.c
+@@ -13984,7 +13984,7 @@ _bfd_elf_write_secondary_reloc_section (bfd *abfd, asection *sec)
+ 	  last_sym = NULL;
+ 	  last_sym_idx = 0;
+ 	  dst_rela = hdr->contents;
+-	  src_irel = sec->sec_info;
++	  src_irel = relsec->sec_info;
+ 	  if (src_irel == NULL)
+ 	    {
+ 	      _bfd_error_handler
+-- 
+2.43.7
+

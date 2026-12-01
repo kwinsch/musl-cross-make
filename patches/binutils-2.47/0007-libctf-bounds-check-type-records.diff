@@ -1,0 +1,315 @@
+libctf: bounds-check type records at endian flip and type counting
+
+A crafted foreign-endian CTF dict whose last type record claims more
+variable-length data than the section holds made ctf_flip read and
+write past the end of the heap buffer; the type-counting pass and the
+size getters over-read similarly. libctf is linked into our ld (CTF
+section merging) and objdump/readelf (--ctf), so a malicious object file
+reached it. Such dicts are now rejected with ECTF_CORRUPT. No CVE
+assigned as of 2026-12-01.
+
+Upstream fix by Ilias Aberkane, on the binutils-2_47-branch as commit
+bb90df0ae3c557d894172c827d486d00f9f03378 (2026-11); in no release.
+Applies to 2.47 unchanged. Drop when moving to binutils 2.47.1 or later.
+
+From bb90df0ae3c557d894172c827d486d00f9f03378 Mon Sep 17 00:00:00 2001
+From: Ilias Aberkane <iliasaberkane2908@gmail.com>
+Date: Tue, 10 Nov 2026 14:44:07 +0000
+Subject: [PATCH] libctf: bounds-check type records at endian flip and type
+ counting
+
+A foreign-endian dict whose type section contains a record whose
+variable-length data runs past the end of the section made ctf_flip
+read-modify-write past the end of the buffer: flip_types trusts the
+record's kind and vlen to size the swap of the variable data, and a
+crafted FUNCTION kind with a large vlen walked up to vlen words past
+the section end (heap out-of-bounds read-write).  The same class of
+over-read applied to the counting pass in init_static_types_internal,
+which read record fields before checking that the record lies within
+the type section at all, and to get_ctt_size_*, which evaluated
+CTF_TYPE_LSIZE even for small-form records, reading lsize fields that
+do not exist in the small form -- past the end of the section when the
+record is the last thing in it.
+
+Reject such dicts with ECTF_CORRUPT: bounds-check the record header
+(ctf_stype_t), the large-form extension (ctf_type_t) and the
+variable-length part in flip_types before touching any of them, check
+the record header and large-form extension before use in
+init_static_types_internal, and only compute CTF_TYPE_LSIZE once the
+record is known to be in large form.
+
+libctf/
+	* ctf-open.c (get_ctt_size_v1, get_ctt_size_v2_unconverted)
+	(get_ctt_size_v2): Only compute CTF_TYPE_LSIZE when the record
+	is in large form: the small form has no lsize fields to read.
+	(init_static_types_internal): Bounds-check each record header
+	and large-form extension before reading them.
+	(flip_types): Bounds-check the record header, large-form
+	extension and variable-length data before touching them.
+	* testsuite/libctf-regression/flip-types-overrun.c: New test.
+	* testsuite/libctf-regression/flip-types-overrun.lk: New test.
+---
+ libctf/ctf-open.c                             | 77 +++++++++++++--
+ .../libctf-regression/flip-types-overrun.c    | 97 +++++++++++++++++++
+ .../libctf-regression/flip-types-overrun.lk   |  1 +
+ 3 files changed, 169 insertions(+), 6 deletions(-)
+ create mode 100644 libctf/testsuite/libctf-regression/flip-types-overrun.c
+ create mode 100644 libctf/testsuite/libctf-regression/flip-types-overrun.lk
+
+diff --git a/libctf/ctf-open.c b/libctf/ctf-open.c
+index 584d502a29e..b57d0dd1f8f 100644
+--- a/libctf/ctf-open.c
++++ b/libctf/ctf-open.c
+@@ -106,9 +106,16 @@ get_ctt_size_v1 (const ctf_dict_t *fp, const ctf_type_t *tp,
+ 		 ssize_t *sizep, ssize_t *incrementp)
+ {
+   ctf_type_v1_t *t1p = (ctf_type_v1_t *) tp;
++  size_t lsize = 0;
++
++  /* The small form does not have lsize fields at all: only evaluate the
++     macro once we know this record really is in large form, or it reads
++     past the end of the record.  */
++  if (t1p->ctt_size == CTF_LSIZE_SENT_V1)
++    lsize = CTF_TYPE_LSIZE (t1p);
+ 
+   return (get_ctt_size_common (fp, tp, sizep, incrementp,
+-			       CTF_TYPE_LSIZE (t1p), t1p->ctt_size,
++			       lsize, t1p->ctt_size,
+ 			       sizeof (ctf_type_v1_t), sizeof (ctf_stype_v1_t),
+ 			       CTF_LSIZE_SENT_V1));
+ }
+@@ -120,9 +127,13 @@ get_ctt_size_v2_unconverted (const ctf_dict_t *fp, const ctf_type_t *tp,
+ 			     ssize_t *sizep, ssize_t *incrementp)
+ {
+   ctf_type_v1_t *t1p = (ctf_type_v1_t *) tp;
++  size_t lsize = 0;
++
++  if (t1p->ctt_size == CTF_LSIZE_SENT_V1)
++    lsize = CTF_TYPE_LSIZE (t1p);
+ 
+   return (get_ctt_size_common (fp, tp, sizep, incrementp,
+-			       CTF_TYPE_LSIZE (t1p), t1p->ctt_size,
++			       lsize, t1p->ctt_size,
+ 			       sizeof (ctf_type_t), sizeof (ctf_stype_t),
+ 			       CTF_LSIZE_SENT));
+ }
+@@ -131,8 +142,16 @@ static ssize_t
+ get_ctt_size_v2 (const ctf_dict_t *fp, const ctf_type_t *tp,
+ 		 ssize_t *sizep, ssize_t *incrementp)
+ {
++  size_t lsize = 0;
++
++  /* The small form does not have lsize fields at all: only evaluate the
++     macro once we know this record really is in large form, or it reads
++     past the end of the record.  */
++  if (tp->ctt_size == CTF_LSIZE_SENT)
++    lsize = CTF_TYPE_LSIZE (tp);
++
+   return (get_ctt_size_common (fp, tp, sizep, incrementp,
+-			       CTF_TYPE_LSIZE (tp), tp->ctt_size,
++			       lsize, tp->ctt_size,
+ 			       sizeof (ctf_type_t), sizeof (ctf_stype_t),
+ 			       CTF_LSIZE_SENT));
+ }
+@@ -742,10 +761,26 @@ init_static_types_internal (ctf_dict_t *fp, ctf_header_t *cth,
+ 
+   for (tp = tbuf; tp < tend; typemax++)
+     {
+-      unsigned short kind = LCTF_INFO_KIND (fp, tp->ctt_info);
+-      unsigned long vlen = LCTF_INFO_VLEN (fp, tp->ctt_info);
++      unsigned short kind;
++      unsigned long vlen;
+       ssize_t size, increment, vbytes;
+ 
++      /* Make sure the record header itself is entirely within the section
++	 before touching any of its fields, and the large-form record's
++	 extended fields too.  */
++
++      if (_libctf_unlikely_ ((uintptr_t) tend - (uintptr_t) tp
++			     < sizeof (ctf_stype_t)))
++	return ECTF_CORRUPT;
++
++      kind = LCTF_INFO_KIND (fp, tp->ctt_info);
++      vlen = LCTF_INFO_VLEN (fp, tp->ctt_info);
++
++      if (_libctf_unlikely_ (tp->ctt_size == CTF_LSIZE_SENT
++			     && (uintptr_t) tend - (uintptr_t) tp
++				< sizeof (ctf_type_t)))
++	return ECTF_CORRUPT;
++
+       (void) ctf_get_ctt_size (fp, tp, &size, &increment);
+       vbytes = LCTF_VBYTES (fp, kind, size, vlen);
+ 
+@@ -1149,14 +1184,25 @@ static int
+ flip_types (ctf_dict_t *fp, void *start, size_t len, int to_foreign)
+ {
+   ctf_type_t *t = start;
++  const uintptr_t end = ((uintptr_t) start) + len;
+ 
+-  while ((uintptr_t) t < ((uintptr_t) start) + len)
++  while ((uintptr_t) t < end)
+     {
+       uint32_t kind;
+       size_t size;
+       uint32_t vlen;
+       size_t vbytes;
+ 
++      /* Every type record starts with ctf_stype_t; make sure it is
++	 entirely within the section before touching any fields.  */
++
++      if (_libctf_unlikely_ (end - (uintptr_t) t < sizeof (ctf_stype_t)))
++	{
++	  ctf_err_warn (fp, 0, ECTF_CORRUPT,
++			_("truncated CTF type record"));
++	  return ECTF_CORRUPT;
++	}
++
+       if (to_foreign)
+ 	{
+ 	  kind = CTF_V2_INFO_KIND (t->ctt_info);
+@@ -1179,6 +1225,13 @@ flip_types (ctf_dict_t *fp, void *start, size_t len, int to_foreign)
+ 
+       if (_libctf_unlikely_ (size == CTF_LSIZE_SENT))
+ 	{
++	  if (_libctf_unlikely_ (end - (uintptr_t) t < sizeof (ctf_type_t)))
++	    {
++	      ctf_err_warn (fp, 0, ECTF_CORRUPT,
++			    _("truncated CTF type record"));
++	      return ECTF_CORRUPT;
++	    }
++
+ 	  if (to_foreign)
+ 	    size = CTF_TYPE_LSIZE (t);
+ 
+@@ -1193,6 +1246,18 @@ flip_types (ctf_dict_t *fp, void *start, size_t len, int to_foreign)
+       else
+ 	t = (ctf_type_t *) ((uintptr_t) t + sizeof (ctf_stype_t));
+ 
++      /* Shuffle vbytes along, but only if the variable-length part is
++	 entirely within the section as well: a malformed record that runs
++	 off the end of the section must be reported, not swapped past the
++	 end of the buffer.  */
++
++      if (_libctf_unlikely_ (end - (uintptr_t) t < vbytes))
++	{
++	  ctf_err_warn (fp, 0, ECTF_CORRUPT,
++			_("truncated CTF type record"));
++	  return ECTF_CORRUPT;
++	}
++
+       switch (kind)
+ 	{
+ 	case CTF_K_FORWARD:
+diff --git a/libctf/testsuite/libctf-regression/flip-types-overrun.c b/libctf/testsuite/libctf-regression/flip-types-overrun.c
+new file mode 100644
+index 00000000000..9ef0a6beafb
+--- /dev/null
++++ b/libctf/testsuite/libctf-regression/flip-types-overrun.c
+@@ -0,0 +1,97 @@
++/* Make sure that a foreign-endian dict whose type section contains a
++   record whose variable-length data runs off the end of the section is
++   rejected at open time.  The only indication that anything is wrong is
++   the vlen of the single type record: the record header lies entirely
++   within the section, but the vbytes derived from it do not.  Without
++   bound checks, endianness conversion read-modify-wrote right off the
++   end of the buffer, and consumers then walked off the end as well.  */
++
++#include "config.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <stdint.h>
++#include <ctf-api.h>
++#include <ctf.h>
++
++/* Store N into BUF so that reading it back in host endianness yields the
++   byteswapped value: the section is foreign-endian on any host.  */
++
++static uint32_t
++swapu32 (uint32_t v)
++{
++  return ((v >> 24) | ((v >> 8) & 0xff00)
++	  | ((v << 8) & 0xff0000) | (v << 24));
++}
++
++static void
++putu16 (unsigned char *buf, uint16_t n)
++{
++  uint16_t v = (uint16_t) ((n >> 8) | (n << 8));
++  memcpy (buf, &v, 2);
++}
++
++static void
++putu32 (unsigned char *buf, uint32_t n)
++{
++  uint32_t v = swapu32 (n);
++  memcpy (buf, &v, 4);
++}
++
++int
++main (void)
++{
++  /* 52-byte header, one 12-byte ctf_stype_t (vlen claims 255 argument
++     types, i.e. 1KiB of variant data), then a 4-byte strtab -- the type
++     section ends right after this one record's header.  */
++  unsigned char buf[52 + 12 + 4];
++  unsigned char *p = buf;
++  ctf_sect_t sect;
++  ctf_dict_t *fp;
++  ctf_next_t *it = NULL;
++  char *foo;
++  int err;
++
++  memset (buf, 0, sizeof (buf));
++
++  putu16 (p, CTF_MAGIC);        p += 2;  /* foreign-endian marker */
++  *p++ = CTF_VERSION_3;
++  *p++ = 0;                              /* flags */
++  p += 8 * 4;                            /* parlabel..funcidxoff: zero */
++  putu32 (p, 0);              p += 4;    /* cth_varoff */
++  putu32 (p, 0);              p += 4;    /* cth_typeoff */
++  putu32 (p, 12);             p += 4;    /* cth_stroff: after one record */
++  putu32 (p, 4);              p += 4;    /* cth_strlen */
++
++  putu32 (p, 1);          p += 4;         /* ctt_name -> "x" */
++  putu32 (p, (CTF_K_FUNCTION << 26) | 255);
++  p += 4;                                 /* ctt_info */
++  putu32 (p, 4);                          /* ctt_size */
++
++  buf[65] = 'x';                          /* strtab "\0x\0\0" */
++
++  memset (&sect, 0, sizeof (sect));
++  sect.cts_name = ".ctf";
++  sect.cts_data = (const char *) buf;
++  sect.cts_size = sizeof (buf);
++
++  if ((fp = ctf_bufopen (&sect, NULL, NULL, &err)) != NULL)
++    {
++      fprintf (stderr, "dict with truncated type variable data opened OK?!\n");
++      exit (1);
++    }
++
++  if (err != ECTF_CORRUPT)
++    {
++      fprintf (stderr, "dict rejected, but with wrong error: %s\n",
++	       ctf_errmsg (err));
++      exit (1);
++    }
++
++  /* Consume the accumulated error strings.  */
++  while ((foo = ctf_errwarning_next (NULL, &it, NULL, NULL)) != NULL)
++    free (foo);
++
++  printf ("All OK.\n");
++  exit (0);
++}
+diff --git a/libctf/testsuite/libctf-regression/flip-types-overrun.lk b/libctf/testsuite/libctf-regression/flip-types-overrun.lk
+new file mode 100644
+index 00000000000..15d979d5fa7
+--- /dev/null
++++ b/libctf/testsuite/libctf-regression/flip-types-overrun.lk
+@@ -0,0 +1 @@
++All OK.
+-- 
+2.43.7
+

@@ -1,0 +1,47 @@
+x86: restore generic copy of special section fields (PR binutils/34970, 2 of 2)
+
+_bfd_elf_x86_copy_special_section_fields, new in 2.47, skipped the
+generic handling for non-Solaris binaries, so objcopy/strip on x86 wrote
+SHT_SECONDARY_RELOC sections with zeroed sh_link/sh_info. See 0008.
+
+Upstream fix by Antoine Damhet, on the binutils-2_47-branch as commit
+8b69d26f66f17be7651c617d99e60768d489ef35 (2026-11-16); in no release.
+Applies to 2.47 with a line offset only. Drop when moving to binutils
+2.47.1 or later.
+
+From 8b69d26f66f17be7651c617d99e60768d489ef35 Mon Sep 17 00:00:00 2001
+From: Antoine Damhet <adamhet@scaleway.com>
+Date: Mon, 16 Nov 2026 08:33:51 +0100
+Subject: [PATCH] x86: Restore generic copy of special section fields
+
+Commit f5c3ce3687f7 ("x86: Add
+_bfd_elf_x86_copy_special_section_fields") short-circuited the generic
+handling for non-Solaris binaries. Restore the generic handling for
+these inputs to avoid 'SHT_SECONDARY_RELOC' with zeroed
+'sh_link/sh_info'.
+
+Bug: https://sourceware.org/bugzilla/show_bug.cgi?id=34970
+Signed-off-by: Antoine Damhet <adamhet@scaleway.com>
+---
+ bfd/elfxx-x86.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/bfd/elfxx-x86.c b/bfd/elfxx-x86.c
+index 0f79ef58f02..b531a261fd4 100644
+--- a/bfd/elfxx-x86.c
++++ b/bfd/elfxx-x86.c
+@@ -4978,7 +4978,10 @@ _bfd_elf_x86_copy_special_section_fields
+ {
+   /* Return false for Solaris binary to properly set the sh_info and
+      sh_link fields of Solaris specific sections.  */
+-  return elf_elfheader (ibfd)->e_ident[EI_OSABI] != ELFOSABI_SOLARIS;
++  if (elf_elfheader (ibfd)->e_ident[EI_OSABI] == ELFOSABI_SOLARIS)
++    return false;
++
++  return _bfd_elf_copy_special_section_fields (ibfd, obfd, isection, osection);
+ }
+ 
+ void
+-- 
+2.43.7
+
