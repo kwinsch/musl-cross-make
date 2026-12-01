@@ -1,0 +1,29 @@
+From 94c40a6175c3114dc3736a3a880f69f776b80a7e Mon Sep 17 00:00:00 2001
+From: Rich Felker <dalias@aerifal.cx>
+Date: Mon, 12 Oct 2026 11:33:00 -0400
+Subject: fcntl.h: add new fallocate operation flags
+
+these are complete as of linux 7.2
+---
+ include/fcntl.h | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/include/fcntl.h b/include/fcntl.h
+index 53f98a8b..1e25f625 100644
+--- a/include/fcntl.h
++++ b/include/fcntl.h
+@@ -175,6 +175,11 @@ struct f_owner_ex {
+ };
+ #define FALLOC_FL_KEEP_SIZE 1
+ #define FALLOC_FL_PUNCH_HOLE 2
++#define FALLOC_FL_COLLAPSE_RANGE 8
++#define FALLOC_FL_ZERO_RANGE 16
++#define FALLOC_FL_INSERT_RANGE 32
++#define FALLOC_FL_UNSHARE_RANGE 64
++#define FALLOC_FL_WRITE_ZEROES 128
+ #define MAX_HANDLE_SZ 128
+ #define SYNC_FILE_RANGE_WAIT_BEFORE 1
+ #define SYNC_FILE_RANGE_WRITE 2
+-- 
+cgit v1.2.1
+
