@@ -7,7 +7,11 @@ produced toolchain and compares stdout to the sibling `.expect` file. It is a
 These are *smoke* tests (does each language compile, link, and run?), not a
 conformance suite. They deliberately touch the runtime areas our patches
 affect — e.g. `cpp/exceptions` exercises libstdc++ unwinding, `cpp/locale` that
-UTF-8 locale names do not throw (patch 0022), `c/math` links
+UTF-8 locale names do not throw (patch 0022), `cpp/bounds` the libstdc++
+bounds fixes (patches 0028/0029/0032: `from_chars` against a guard page,
+`vector<bool>` size overflow, wide-stream `bitset` extraction), `c/fnmatch`
+the musl fnmatch fixes (upstream-47..49: multibyte range end points,
+reversed ranges, invalid bytes taken for end-of-string), `c/math` links
 libm, `c/pthread` + `cpp/thread` exercise threads out of static musl (the
 historically fragile weak-ref territory), `c/kernelhdr` compiles against the
 sysroot's linux-* UAPI headers and drives epoll/eventfd, `fortran/format`
