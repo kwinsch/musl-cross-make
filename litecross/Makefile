@@ -226,14 +226,22 @@ endif
 
 obj_binutils/.lc_configured: | obj_zstd/.lc_built
 obj_gcc/.lc_configured: | obj_zstd/.lc_built
+# ZSTD_LEGACY_SUPPORT=0: binutils and gcc only ever see zstd frames from
+# ELFCOMPRESS_ZSTD sections and LTO bytecode, which postdate the pre-v0.8
+# formats. With legacy support, ZSTD_decompress also routes v0.5-v0.7 frames
+# to the old decoders (out-of-bounds reads fixed only in zstd 1.6.0), so a
+# crafted object file could reach them through readelf/objdump/ld. Explicit
+# even though 1.6.0 defaults to 0; the grep asserts no legacy decoder made it
+# into the archive.
 obj_zstd/.lc_built: | src_zstd obj_zstd
-	$(MAKE) -C src_zstd/lib libzstd.a CC="$(zstd_cc)" MOREFLAGS="-fPIC -O2 -g0"
+	$(MAKE) -C src_zstd/lib libzstd.a CC="$(zstd_cc)" MOREFLAGS="-fPIC -O2 -g0" ZSTD_LEGACY_SUPPORT=0
 	mkdir -p $(ZSTD_DEST)/include $(ZSTD_DEST)/lib/pkgconfig
 	cp -f src_zstd/lib/zstd.h src_zstd/lib/zstd_errors.h src_zstd/lib/zdict.h $(ZSTD_DEST)/include/
 	cp -f src_zstd/lib/libzstd.a $(ZSTD_DEST)/lib/
-	sed -e 's|@PREFIX@|$(ZSTD_DEST)|' -e 's|@VERSION@|$(or $(ZSTD_VER),1.5.7)|' \
+	sed -e 's|@PREFIX@|$(ZSTD_DEST)|' -e 's|@VERSION@|$(or $(ZSTD_VER),1.6.0)|' \
 	  $(MCM_ROOT)/litecross/libzstd.pc.in > $(ZSTD_DEST)/lib/pkgconfig/libzstd.pc
 	test -f $(ZSTD_DEST)/lib/libzstd.a && ! test -e $(ZSTD_DEST)/lib/libzstd.so
+	! grep -q ZSTDv0 $(ZSTD_DEST)/lib/libzstd.a
 	touch $@
 # Prefer our .pc over the host's so binutils does not NEEDED libzstd.so.1.
 export PKG_CONFIG_PATH := $(ZSTD_DEST)/lib/pkgconfig$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PATH))
