@@ -214,6 +214,49 @@ if [ "$native" -eq 1 ] || [ ! -d "$fdir" ]; then sk fortify-installed "no $tripl
 elif diff -r "$(dirname "$0")/fortify-headers/include" "$fdir" >/dev/null 2>&1; then ok fortify-installed "matches fortify-headers/include"
 else bad fortify-installed "differs from fortify-headers/include — stale install"; fi
 
+# --- fortify-lto: fortified programs link and stay checked under -flto ---
+# fortify-headers 3.0.2 called asm-label aliases from its wrappers; under LTO
+# GCC could drop a wrapper's gnu_inline body yet keep the always_inline
+# reference, so any program taking a wrapped function's address failed to
+# link ("function body can be overwritten at link time"): vsnprintf passed as
+# a pointer across TUs, and every C++ std::to_string. 3.0.3 fixes it. Probe
+# the flag sets the README recommends, -fno-builtin, the C++ path, and that
+# the overflow check still fires after LTO.
+cat > "$W/flm.c" <<'EOF'
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdio.h>
+int fb(int (*)(char *, size_t, const char *, va_list), char *, size_t, const char *, ...);
+int main(void){char b[32];return fb(vsnprintf,b,sizeof b,"%s %d","ok",42)!=5;}
+EOF
+cat > "$W/flh.c" <<'EOF'
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdio.h>
+int fb(int (*fn)(char *, size_t, const char *, va_list), char *b, size_t n, const char *f, ...)
+{va_list a;int r;va_start(a,f);r=fn(b,n,f,a);va_end(a);return r;}
+EOF
+for fl in '-D_FORTIFY_SOURCE=2' '-fhardened' '-D_FORTIFY_SOURCE=3 -fno-builtin'; do
+	# shellcheck disable=SC2086 # $fl is a flag list
+	if ! "$GCC" -O2 -flto $fl -static "$W/flm.c" "$W/flh.c" -o "$W/flt" 2>"$W/e"; then
+		bad fortify-lto "$fl: $(grep -m1 -E 'error' "$W/e" || head -1 "$W/e")"; continue; fi
+	[ -n "$runner" ] || { ok fortify-lto "$fl: vsnprintf via pointer links (not run)"; continue; }
+	r=$(run "$W/flt"); rc=$?
+	[ "$rc" = 0 ] && ok fortify-lto "$fl: vsnprintf via pointer links+runs" || bad fortify-lto "$fl: ran rc=$rc"
+done
+printf '#include <string>\nint main(int c,char**){return std::to_string(c*1.5)=="1.500000"?0:1;}\n' > "$W/flx.cc"
+if [ ! -x "$GXX" ]; then sk fortify-lto-c++ "no g++ driver"
+elif ! "$GXX" -O2 -flto -fhardened -static "$W/flx.cc" -o "$W/flx" 2>"$W/e"; then
+	bad fortify-lto-c++ "$(grep -m1 -E 'error' "$W/e" || head -1 "$W/e")"
+elif [ -z "$runner" ]; then ok fortify-lto-c++ "-fhardened std::to_string links (not run)"
+else r=$(run "$W/flx"); rc=$?
+	[ "$rc" = 0 ] && ok fortify-lto-c++ "-fhardened std::to_string links+runs" || bad fortify-lto-c++ "ran rc=$rc"; fi
+if ! "$GCC" -O2 -flto -D_FORTIFY_SOURCE=2 -static "$W/fr.c" -o "$W/frl" 2>"$W/e"; then bad fortify-lto-trap "$(head -1 "$W/e")"
+elif [ -z "$runner" ]; then sk fortify-lto-trap "compile-only (trap must run)"
+else r=$(run "$W/frl"); rc=$?
+	[ "$rc" -ne 0 ] && ok fortify-lto-trap "oversized memcpy trapped after LTO (rc=$rc)" \
+		|| bad fortify-lto-trap "overflow ran to completion under -flto — wrappers lost"; fi
+
 # --- limits-wrap: gcc's own limits.h must include_next musl ---
 # all-gcc writes a standalone ISO-C limits.h (no SSIZE_MAX/PATH_MAX,
 # MB_LEN_MAX=1) because the sysroot is still empty. Litecross rebuilds
