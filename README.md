@@ -100,19 +100,28 @@ like mise can run it as a post-install hook).
 Consuming a release with mise
 -----------------------------
 
-Each release ships one tarball per target plus a `SHA256SUMS` file,
-minisign-signed as `SHA256SUMS.minisig`. Verify with the repo's
-`minisign.pub` (key `RWQukUuraz15ri0uapNdTpjy5p/urh/fGBEE7/M6qwxFdPqaqIwE01Qj`):
+Each release ships one tarball per target plus a `SHA256SUMS` file, signed
+twice with minisign (since 16.2.0-r7):
 
-    minisign -Vm SHA256SUMS -p minisign.pub
-    sha256sum -c --ignore-missing SHA256SUMS
+- `SHA256SUMS.minisig2`: SLH-DSA (FIPS 205, post-quantum), key in the repo's
+  `minisign2.pub` (`U0yte7c3N3Zbb/oKYLeUF0nDKPooKHYBSO5ZyNVgYzLa6QOhrkkLTzDk`).
+  Needs minisign 2.0 or later. Prefer this one.
+- `SHA256SUMS.minisig`: Ed25519, key in `minisign.pub`
+  (`RWQukUuraz15ri0uapNdTpjy5p/urh/fGBEE7/M6qwxFdPqaqIwE01Qj`), for minisign
+  0.12 and older. Releases up to r6 carry only this one.
+
+```
+minisign -Vm SHA256SUMS -p minisign2.pub   # SLH-DSA; minisign >= 2.0
+minisign -Vm SHA256SUMS -p minisign.pub    # Ed25519
+sha256sum -c --ignore-missing SHA256SUMS
+```
 
 The tarballs are portable — plain untar-and-run, no postinstall step — so
 [mise](https://mise.jdx.dev)'s `http` backend can install and pin them
 directly:
 
     [tools."http:musl-cross-x86_64"]
-    version = "16.2.0-r6"
+    version = "16.2.0-r7"
     os = ["linux"]
     url = "https://github.com/kwinsch/musl-cross-make/releases/download/{{ version }}/musl-cross-x86_64-linux-musl-{{ version }}-linux-x86_64.tar.zst"
     checksum_url = "https://github.com/kwinsch/musl-cross-make/releases/download/{{ version }}/SHA256SUMS"
@@ -128,7 +137,7 @@ a tampered tarball installs silently (verified with mise 2026.8.6). Either
 commit the `mise.lock` that `mise lock` writes, or pin the checksum inline
 (take the value from `SHA256SUMS` after verifying its signature):
 
-    checksum = "sha256:bbec2f4b2279e49607cf858d3fee4b8e4e73e6eb38153af2ead6ede2c99c3ec4"
+    checksum = "sha256:0d3ce148b346be9e02953e4a1470fba3f5b75a847f7fa30c6f271682ea898799"
 
 With either in place a mismatching download fails with "Checksum mismatch".
 
