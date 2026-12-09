@@ -1,0 +1,1 @@
+-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc

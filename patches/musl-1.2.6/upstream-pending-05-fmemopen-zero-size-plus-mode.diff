@@ -1,0 +1,27 @@
+From: Rich Felker <dalias@aerifal.cx>
+Date: Thu, 19 Nov 2026 09:16:13 -0500
+Subject: [PATCH] fmemopen: don't write past a zero-size buffer in "+" modes
+
+fmemopen(buf, 0, "w+") (and fmemopen(NULL, 0, "w+"), whose internal
+buffer then has no room either) stored the initial terminating null at
+buf[0], one byte past the end of the buffer.
+
+Reported at https://www.openwall.com/lists/musl/2026/11/19/7; fix posted inline by Rich Felker in the
+reply https://www.openwall.com/lists/musl/2026/11/19/13.
+---
+musl-cross-make: the patch above was posted inline in a list reply, not
+as a commit; header written here.  Not in musl master as of 2026-12-09.
+Drop it when master carries it.  Test: tests/c/stdio.c.
+
+diff --git a/src/stdio/fmemopen.c b/src/stdio/fmemopen.c
+--- a/src/stdio/fmemopen.c
++++ b/src/stdio/fmemopen.c
+@@ -118,7 +118,7 @@
+ 	if (!plus) f->f.flags = (*mode == 'r') ? F_NOWR : F_NORD;
+ 	if (*mode == 'r') f->c.len = size;
+ 	else if (*mode == 'a') f->c.len = f->c.pos = strnlen(buf, size);
+-	else if (plus) *f->c.buf = 0;
++	else if (plus && size) *f->c.buf = 0;
+ 
+ 	f->f.read = mread;
+ 	f->f.write = mwrite;

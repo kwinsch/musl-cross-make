@@ -1,0 +1,65 @@
+Subject: [PATCH] tz: ignore TZ with an out-of-range rule, use UTC
+
+getrule accepted any number for the fields of a POSIX TZ rule, and
+rule_to_secs indexed __month_to_secs' table with the month: a TZ such
+as "EST5EDT,M400000000.1.0,M11.1.0" read far out of bounds and crashed
+in localtime.  TZ is honoured by suid programs, and a TZif footer line
+goes through the same parser.
+
+POSIX leaves invalid TZ values undefined.  Validate the rule fields
+against the ranges POSIX gives (Jn 1-365, n 0-365, Mm.w.d with m 1-12,
+w 1-5, d 0-6) and, if a rule is out of range, ignore the whole TZ and
+use UTC, as Rich Felker proposed in the thread.
+
+Reported at https://www.openwall.com/lists/musl/2026/11/25/5; Rich Felker: a real bug,
+"I suppose we can make it ignore them and give UTC"
+(https://www.openwall.com/lists/musl/2026/11/25/8, /11).  No upstream patch as of 2026-12-09.
+---
+musl-cross-make: our own patch, following the proposed UTC fallback;
+replace it with upstream's fix when there is one (its semantics may
+differ: any choice is conforming).  Test: tests/c/time.c.
+diff --git a/src/time/__tz.c b/src/time/__tz.c
+--- a/src/time/__tz.c
++++ b/src/time/__tz.c
+@@ -88,6 +88,15 @@
+ 	}
+ }
+ 
++/* Ranges POSIX gives for the rule fields: Jn 1-365, n 0-365, Mm.w.d
++ * with m 1-12, w 1-5, d 0-6. The month indexes a table. */
++static int rule_ok(const int *r)
++{
++	if (r[0]=='M') return r[1]-1U < 12 && r[2]-1U < 5 && r[3]+0U < 7;
++	if (r[0]=='J') return r[1]-1U < 365;
++	return r[1]+0U < 366;
++}
++
+ static void getname(char *d, const char **p)
+ {
+ 	int i;
+@@ -236,6 +245,7 @@
+ 	}
+ 
+ 	if (!s) s = __utc;
++posix:
+ 	getname(std_name, &s);
+ 	__tzname[0] = std_name;
+ 	__timezone = getoff(&s);
+@@ -254,6 +264,17 @@
+ 
+ 	if (*s == ',') s++, getrule(&s, r0);
+ 	if (*s == ',') s++, getrule(&s, r1);
++
++	/* POSIX leaves an out-of-range rule undefined. Ignore the whole
++	 * TZ and use UTC rather than index past the month table: TZ is
++	 * honoured by suid programs, and a TZif footer feeds this too. */
++	if (!rule_ok(r0) || !rule_ok(r1)) {
++		if (zi) __munmap((void *)zi, map_size);
++		zi = 0;
++		for (i=0; i<5; i++) r0[i] = r1[i] = 0;
++		s = __utc;
++		goto posix;
++	}
+ }
+ 
+ /* Search zoneinfo rules to find the one that applies to the given time,

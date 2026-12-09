@@ -1,0 +1,38 @@
+Subject: [PATCH] nftw: close the directory fd on early returns
+
+do_nftw opens a directory before calling fn (to report FTW_DNR), but
+returned without closing that fd when fn stopped the walk in preorder
+or when the directory was already on the path (a cycle through a
+followed symlink).  Every nftw call that stops at a directory leaked a
+descriptor until open failed with EMFILE.
+
+Reported at https://www.openwall.com/lists/musl/2026/12/03/8 (no maintainer reply as of 2026-12-09).
+---
+musl-cross-make: our own patch; drop it when master fixes the leak.
+Test: tests/c/nftw.c.
+diff --git a/src/misc/nftw.c b/src/misc/nftw.c
+--- a/src/misc/nftw.c
++++ b/src/misc/nftw.c
+@@ -74,12 +74,20 @@
+ 		if (!fd_limit) close(dfd);
+ 	}
+ 
+-	if (!(flags & FTW_DEPTH) && (r=fn(path, &st, type, &lev)))
++	/* The directory fd was opened above, before fn; close it on
++	 * every path that returns before the walk takes it over. */
++	int dir_open = (type == FTW_D || type == FTW_DP) && fd_limit && dfd >= 0;
++
++	if (!(flags & FTW_DEPTH) && (r=fn(path, &st, type, &lev))) {
++		if (dir_open) close(dfd);
+ 		return r;
++	}
+ 
+ 	for (; h; h = h->chain)
+-		if (h->dev == st.st_dev && h->ino == st.st_ino)
++		if (h->dev == st.st_dev && h->ino == st.st_ino) {
++			if (dir_open) close(dfd);
+ 			return 0;
++		}
+ 
+ 	if ((type == FTW_D || type == FTW_DP) && fd_limit) {
+ 		if (dfd < 0) {

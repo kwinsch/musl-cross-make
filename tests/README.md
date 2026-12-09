@@ -11,7 +11,14 @@ UTF-8 locale names do not throw (patch 0022), `cpp/bounds` the libstdc++
 bounds fixes (patches 0028/0029/0032: `from_chars` against a guard page,
 `vector<bool>` size overflow, wide-stream `bitset` extraction), `c/fnmatch`
 the musl fnmatch fixes (upstream-47..49: multibyte range end points,
-reversed ranges, invalid bytes taken for end-of-string), `c/math` links
+reversed ranges, invalid bytes taken for end-of-string), `c/printf` the
+printf/wprintf fixes (upstream-41 and upstream-pending-01..04: positional
+arguments read before they are filled, wide `%p`, `fmt_fp` overflow with a
+huge precision), `c/stdio` getdelim and fmemopen (upstream-pending-05/06),
+`c/time` ualarm and TZ rule validation (upstream-pending-07/11),
+`c/regcomp` allocation failures inside regcomp (upstream-pending-08, with
+malloc wrapped by `regcomp.flags`), `c/nftw` directory fd leaks
+(upstream-pending-10), `c/math` links
 libm, `c/pthread` + `cpp/thread` exercise threads out of static musl (the
 historically fragile weak-ref territory), `c/kernelhdr` compiles against the
 sysroot's linux-* UAPI headers and drives epoll/eventfd, `fortran/format`
