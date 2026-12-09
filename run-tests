@@ -70,7 +70,7 @@ ada|ada|gnatmake|adb
 '
 
 cd "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-TESTS=tests
+TESTS=$PWD/tests   # absolute: compiles run inside $work (see below)
 
 toolchain=output; triple=; native=0; compile_only=0; filter=; list=0
 modes='static static-pie'   # default gate: both plain-static and static-PIE
@@ -111,6 +111,7 @@ fi
 # ---- resolve toolchain, triple, readelf, runner ---------------------------
 if [ "$native" -eq 0 ]; then
 	[ -d "$toolchain/bin" ] || { echo "run-tests: no $toolchain/bin — build+install first, or use --native" >&2; exit 2; }
+	toolchain=$(CDPATH= cd -- "$toolchain" && pwd)
 	if [ -z "$triple" ]; then
 		# Default to the configured target (config.mak) — a multi-toolchain
 		# output/ must NOT silently pick the alphabetically-first driver.
@@ -223,7 +224,10 @@ for mode in $modes; do
 			# there or a "static" Ada binary silently links dynamic (and the
 			# audit fails it). -D keeps .o/.ali out of the repo root.
 			extra=; [ "$lang" = ada ] && extra="-D $work -largs $mflags"
-			if ! "$drv" $mflags $xflags "$src" -o "$out" $extra >"$work/cc.log" 2>&1; then
+			# Compile inside $work: gnatbind writes its b~*.ad[sb] into the cwd,
+			# so concurrent runs from the repo root clobbered each other's Ada
+			# binder files ("missing end ada_main") and left strays behind.
+			if ! (cd "$work" && "$drv" $mflags $xflags "$src" -o "$out" $extra) >"$work/cc.log" 2>&1; then
 				printf '  FAIL  %-8s %-16s (compile)\n' "$lang" "$base"
 				sed 's/^/          /' "$work/cc.log" | head -4
 				if [ "$mode" = static-pie ] && grep -q 'can not be used when making a PIE object' "$work/cc.log"; then
