@@ -658,5 +658,51 @@ else
 	else bad debug-paths "$(head -1 "$W/e")"; fi
 fi
 
+# --- ld robustness: linker CVE fixes we carry ahead of upstream -------------
+# Pass = ld exits without a signal and without a BFD "assertion fail": a
+# clean error is fine, a crash or a tripped internal check is not. Both
+# inputs are a few lines of plain assembly, generated here: never commit
+# the crafted objects from the bug reports.
+ldsafe() { # name rc errfile what
+	if [ "$2" -lt 128 ] && ! grep -q 'assertion fail' "$3"; then ok "$1" "$4"
+	else bad "$1" "rc=$2: $(grep -m1 'assertion fail' "$3" || head -1 "$3")"; fi
+}
+
+# --- ld-ehframe-gap: a reloc in .eh_frame padding (binutils 0012) ---
+# CVE-2026-91779, PR ld/34446: an all-zero .eh_frame with a NONE reloc past
+# the terminator crashed ld -r (x86_64, aarch64, arm).
+case $target_arch in
+	x86_64)  ehr=R_X86_64_NONE  eht=@unwind ;;
+	aarch64) ehr=R_AARCH64_NONE eht=%progbits ;;
+	arm*)    ehr=R_ARM_NONE     eht=%progbits ;;
+	riscv64) ehr=R_RISCV_NONE   eht=@progbits ;;
+	*)       ehr= ;;
+esac
+if [ "$native" -eq 1 ]; then sk ld-ehframe-gap "native host binutils"
+elif [ -z "$ehr" ]; then sk ld-ehframe-gap "no NONE reloc known for $target_arch"
+else
+	printf '\t.text\n\t.globl f\nf:\tnop\n\t.section .eh_frame,"a",%s\n\t.rept 16\n\t.long 0\n\t.endr\n\t.reloc 0x24, %s\n' \
+		"$eht" "$ehr" > "$W/ehg.s"
+	if "${pfx}as" -o "$W/ehg.o" "$W/ehg.s" 2>"$W/e"; then
+		("${pfx}ld" -r -o "$W/ehg-r.o" "$W/ehg.o") >"$W/e" 2>&1; rc=$?
+		ldsafe ld-ehframe-gap "$rc" "$W/e" "ld -r survives a reloc in .eh_frame padding"
+	else bad ld-ehframe-gap "$(head -1 "$W/e")"; fi
+fi
+
+# --- ld-empty-version: a symbol named "fn@" under a version script (0015) ---
+# CVE-2026-90831, PR ld/34454 (x86): ld hid the symbol only after .dynstr
+# was sized and corrupted its reference counts. The PC32 reloc in .rodata
+# must now fail the link cleanly ("recompile with -fPIC").
+if [ "$native" -eq 1 ]; then sk ld-empty-version "native host binutils"
+elif [ "$target_arch" != x86_64 ]; then sk ld-empty-version "x86-only bug; $target_arch"
+else
+	printf '\t.text\n\t.globl "fn@"\n\t.type "fn@", @function\n"fn@":\tret\n\t.globl api\n\t.type api, @function\napi:\tret\n\t.section .rodata,"a"\n\t.globl tbl\ntbl:\t.long "fn@" - .\n' > "$W/ev.s"
+	printf '{ global: api; local: *; };\n' > "$W/ev.map"
+	if "${pfx}as" -o "$W/ev.o" "$W/ev.s" 2>"$W/e"; then
+		("${pfx}ld" -shared --version-script "$W/ev.map" -o "$W/ev.so" "$W/ev.o") >"$W/e" 2>&1; rc=$?
+		ldsafe ld-empty-version "$rc" "$W/e" "empty symbol version under a version script: clean result"
+	else bad ld-empty-version "$(head -1 "$W/e")"; fi
+fi
+
 echo "== $pass passed · $fail failed · $skip skipped =="
 [ "$fail" -eq 0 ]
