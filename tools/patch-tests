@@ -1,0 +1,71 @@
+#!/bin/sh
+# patch-tests — every patch we carry for the configured component versions
+# names the test that proves it, or says why it has none.
+#
+# Rule (since 2026-12-09): a patch header carries a line, or a sentence
+# inside its musl-cross-make note, of the form
+#     Test: tests/c/printf.c.            (a smoke test, see tests/README.md)
+#     Test: run-caps ld-ehframe-gap.     (a gate in ./run-caps)
+#     No test: <reason>.
+# and that test must fail on the previous release before the patch lands.
+#
+# Patches older than the rule are listed in tools/patch-tests.legacy. That
+# list may only shrink: an entry that no longer exists, or that has gained a
+# Test: line, is an error too, so retrofitting a test also means deleting
+# its line there.
+#
+# Usage: tools/patch-tests        exit 0 = every patch accounted for
+
+set -u
+cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)" || exit 2
+legacy=tools/patch-tests.legacy
+
+ver() { sed -n "s/^$1[[:space:]]*=[[:space:]]*//p" Makefile | head -n1; }
+dirs="patches/musl-$(ver MUSL_VER) patches/gcc-$(ver GCC_VER) patches/binutils-$(ver BINUTILS_VER) fortify-headers/patches"
+
+fail=0; n=0; nl=0
+err() { echo "patch-tests: $*" >&2; fail=1; }
+
+# header = everything before the first diff of the patch
+header() { awk '/^(diff --git |--- a\/|Index: )/{exit} {print}' "$1"; }
+
+for d in $dirs; do
+	[ -d "$d" ] || { err "configured patch dir $d does not exist"; continue; }
+	for p in "$d"/*; do
+		[ -f "$p" ] || continue
+		n=$((n+1))
+		h=$(header "$p")
+		islegacy=0; grep -qxF "$p" "$legacy" 2>/dev/null && islegacy=1
+		if printf '%s\n' "$h" | grep -Eq '(^|[[:space:]])No test: [^[:space:]]'; then
+			[ "$islegacy" -eq 1 ] && err "$p has a No test: line; drop it from $legacy"
+			continue
+		fi
+		refs=$(printf '%s\n' "$h" | sed -n 's/.*\(^\|[[:space:]]\)Test: \(.*\)/\2/p')
+		if [ -z "$refs" ]; then
+			if [ "$islegacy" -eq 1 ]; then nl=$((nl+1))
+			else err "$p: no 'Test:' or 'No test:' line in its header"; fi
+			continue
+		fi
+		[ "$islegacy" -eq 1 ] && err "$p has a Test: line; drop it from $legacy"
+		# every tests/... path and run-caps gate named must exist
+		for t in $(printf '%s\n' "$refs" | grep -o 'tests/[A-Za-z0-9_./+-]*[A-Za-z0-9_+-]'); do
+			[ -f "$t" ] || err "$p names $t, which does not exist"
+		done
+		for g in $(printf '%s\n' "$refs" | sed -n 's/.*run-caps \([A-Za-z0-9_-]*\).*/\1/p'); do
+			grep -Eq "(ok|bad|sk|ldsafe) $g " run-caps || err "$p names run-caps gate $g, which run-caps does not have"
+		done
+	done
+done
+
+# the legacy list may only name existing patches of configured versions
+if [ -f "$legacy" ]; then
+	while IFS= read -r l; do
+		case $l in ''|'#'*) continue ;; esac
+		[ -f "$l" ] || err "$legacy lists $l, which does not exist (remove the line)"
+	done < "$legacy"
+fi
+
+if [ "$fail" -eq 0 ]; then
+	echo "patch-tests: $n patches accounted for ($nl legacy without a Test: line)"
+fi
+exit "$fail"

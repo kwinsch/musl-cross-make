@@ -34,7 +34,20 @@ without a gnatmake driver (armhf) SKIP. Note ada's link flags ride behind
 
 Build-time-gated *capabilities* (graphite/isl, zstd debug + LTO compression,
 fortify/SSP actually firing, OpenMP from C and Fortran, quadmath, gcov/PGO,
-sanitizer runtime, build-path hygiene) live in `../run-caps`, not here.
+sanitizer runtime, build-path hygiene) live in `../run-caps`, not here, and
+so do the linker robustness gates for binutils fixes we carry ahead of
+upstream (`ld-ehframe-gap`, `ld-empty-version`: crafted input generated from
+a few lines of assembly at test time, never committed as binaries).
+
+## Every patch names its test
+
+A patch carried for the configured component versions says in its header
+which test proves it: `Test: tests/c/printf.c.`, `Test: run-caps
+ld-ehframe-gap.`, or `No test: <reason>.` The test must fail on the previous
+release first, then pass with the patch: write it against the shipped
+toolchain, patch, re-test everything. `../tools/patch-tests` enforces the
+header line (and that the named test exists); patches older than the rule
+sit in `../tools/patch-tests.legacy`, which may only shrink.
 
 ## What is checked
 

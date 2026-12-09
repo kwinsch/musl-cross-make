@@ -30,6 +30,10 @@ case $version in
 	*) echo "build-all: VERSION must be $gcc_ver-r<n> (got: $version)" >&2; exit 2 ;;
 esac
 
+# Every carried patch must name its test (or say why it has none) — checked
+# before half an hour of building, not after.
+tools/patch-tests
+
 if [ $# -gt 0 ]; then
 	presets=$*
 else

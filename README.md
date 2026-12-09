@@ -79,6 +79,9 @@ launcher that execs them through a bundled musl loader (`stage2/relocate`).
 Target features (static-pie, LTO including `gcc-ar`, OpenMP, …) stay; this
 is not a static-linked gcc (musl `dlopen` is a stub). Gate a prefix with
 `./run-caps --toolchain DIR --triple TRIPLE` and `./run-tests` (same flags).
+`tools/patch-tests` checks that every patch carried for the configured
+versions names the test that proves it (see `tests/README.md`);
+`stage2/build-all` runs it first.
 
 Stage 2 trees are built to be distributed: `stage2/package DIR VERSION`
 verifies the tree carries no build-machine paths (hard gate) and cuts a
