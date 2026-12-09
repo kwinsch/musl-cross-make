@@ -1,0 +1,40 @@
+Subject: [PATCH] printf, wprintf: a positional precision sets l10n
+
+The first pass of printf_core/wprintf_core fills nl_arg[] from the
+recorded types only when l10n is set, but only a positional width or
+conversion set it, not a positional precision '.*N$'.  When that
+precision is the only numbered reference -- possible with %m, which
+consumes no argument -- the second pass read an unfilled nl_arg[] slot:
+printf("[%.*1$m]", 3) printed an indeterminate length of strerror(errno)
+instead of its first three characters.  Setting l10n, as the width
+branch does, fills nl_arg[] and also rejects gaps such as "%.*2$m" with
+EINVAL like any other positional format.
+
+Reported with this fix by Wenkai Xing, https://www.openwall.com/lists/musl/2026/12/03/1;
+Rich Felker confirmed the bug (https://www.openwall.com/lists/musl/2026/12/03/5, /7).
+Not in musl master as of 2026-12-09.
+
+musl-cross-make: drop when master carries a fix.  Test: tests/c/printf.c.
+---
+diff --git a/src/stdio/vfprintf.c b/src/stdio/vfprintf.c
+--- a/src/stdio/vfprintf.c
++++ b/src/stdio/vfprintf.c
+@@ -492,6 +492,7 @@
+ 		/* Read precision */
+ 		if (*s=='.' && s[1]=='*') {
+ 			if (isdigit(s[2]) && s[3]=='$') {
++				l10n=1;
+ 				if (!f) nl_type[s[2]-'0'] = INT, p = 0;
+ 				else p = nl_arg[s[2]-'0'].i;
+ 				s+=4;
+diff --git a/src/stdio/vfwprintf.c b/src/stdio/vfwprintf.c
+--- a/src/stdio/vfwprintf.c
++++ b/src/stdio/vfwprintf.c
+@@ -213,6 +213,7 @@
+ 		/* Read precision */
+ 		if (*s=='.' && s[1]=='*') {
+ 			if (isdigit(s[2]) && s[3]=='$') {
++				l10n=1;
+ 				if (!f) nl_type[s[2]-'0'] = INT, p = 0;
+ 				else p = nl_arg[s[2]-'0'].i;
+ 				s+=4;

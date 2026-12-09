@@ -1,0 +1,84 @@
+Subject: [PATCH] printf: avoid int overflow in fmt_fp with huge precision
+
+With a precision near INT_MAX, fmt_fp overflowed int in three places:
+
+- the rounding position j = p - e - ... for %e/%g of a value below 1
+  (e<0): the wrapped negative j pointed d hundreds of MB before big[],
+  so printf("%.*e", INT_MAX, 0.5) and printf("%.*g", INT_MAX, 0.0005)
+  read out of bounds and crashed (reachable with an untrusted '*'
+  precision).  j is now computed as long long; rounding only happens
+  when it lies within the digits held in big[], where it fits int.
+- %g's conversion to %f precision, p -= e+1 for e in [-4,-2]: clamped
+  to INT_MAX, which is exact because the precision is then either cut
+  to the significant digits or makes the output overflow anyway.
+- the zero padding pad(f, '0', p+9, 9, 0) and p+18, 18 for precisions
+  within 9/18 of INT_MAX: the padding was silently dropped while the
+  returned count included it.  pad(f, '0', p, 0, 0) is equivalent and
+  cannot overflow.
+
+Reported by Wenkai Xing (first item), https://www.openwall.com/lists/musl/2026/12/03/3.
+No upstream patch as of 2026-12-09.
+
+musl-cross-make: our own patch; drop it when master fixes these.
+Test: tests/c/printf.c.
+---
+diff --git a/src/stdio/vfprintf.c b/src/stdio/vfprintf.c
+--- a/src/stdio/vfprintf.c
++++ b/src/stdio/vfprintf.c
+@@ -190,6 +190,7 @@
+ 	uint32_t big[bufsize];
+ 	uint32_t *a, *d, *r, *z;
+ 	int e2=0, e, i, j, l;
++	long long jl;
+ 	char buf[9+LDBL_MANT_DIG/4], *s;
+ 	const char *prefix="-0X+0X 0X-0x+0x 0x";
+ 	int pl;
+@@ -306,10 +307,14 @@
+ 	if (a<z) for (i=10, e=9*(r-a); *a>=i; i*=10, e++);
+ 	else e=0;
+ 
+-	/* Perform rounding: j is precision after the radix (possibly neg) */
+-	j = p - ((t|32)!='f')*e - ((t|32)=='g' && p);
+-	if (j < 9*(z-r-1)) {
++	/* Perform rounding: j is precision after the radix (possibly neg).
++	 * Computed wide because p-e overflows int when p is near INT_MAX
++	 * and the value is below 1 (e<0); rounding only happens when the
++	 * position lies within the digits held in big[], where it fits. */
++	jl = p - (long long)((t|32)!='f')*e - ((t|32)=='g' && p);
++	if (jl < 9*(z-r-1)) {
+ 		uint32_t x;
++		j = jl;
+ 		/* We avoid C's broken division of negative numbers */
+ 		d = r + 1 + ((j+9*LDBL_MAX_EXP)/9 - LDBL_MAX_EXP);
+ 		j += 9*LDBL_MAX_EXP;
+@@ -346,7 +351,11 @@
+ 		if (!p) p++;
+ 		if (p>e && e>=-4) {
+ 			t--;
+-			p-=e+1;
++			/* p-(e+1) exceeds INT_MAX for e<-1 and p near INT_MAX.
++			 * Clamping is exact: below, such a precision is either
++			 * cut to the significant digits or overflows the output. */
++			if (e+1<0 && p>INT_MAX+(e+1)) p=INT_MAX;
++			else p-=e+1;
+ 		} else {
+ 			t-=2;
+ 			p--;
+@@ -395,7 +404,7 @@
+ 			while (s>buf) *--s='0';
+ 			out(f, s, MIN(9,p));
+ 		}
+-		pad(f, '0', p+9, 9, 0);
++		pad(f, '0', p, 0, 0);
+ 	} else {
+ 		if (z<=a) z=a+1;
+ 		for (d=a; d<z && p>=0; d++) {
+@@ -409,7 +418,7 @@
+ 			out(f, s, MIN(buf+9-s, p));
+ 			p -= buf+9-s;
+ 		}
+-		pad(f, '0', p+18, 18, 0);
++		pad(f, '0', p, 0, 0);
+ 		out(f, estr, ebuf-estr);
+ 	}
+ 

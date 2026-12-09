@@ -1,0 +1,44 @@
+Subject: [PATCH] vfwprintf: prevent invalid reads of nl_arg in wprintf_core
+
+Analogue of 7d358599d4c8 ("prevent invalid reads of nl_arg in
+printf_core") for the wide core, which never received it: on the first
+pass (f==NULL) wprintf_core read nl_arg[] for a positional '*N$' width
+or precision although that array is only filled at the end of the first
+pass.  Harmless before 3594657b (upstream-41 here), which added
+"if (w==INT_MIN) goto overflow;": since then the indeterminate value
+makes e.g. swprintf(buf, n, L"[%2$*1$d]", 6, 42) fail with EOVERFLOW
+whenever the stack holds INT_MIN at that slot.
+
+Reported by Bartosz Brachaczek, https://www.openwall.com/lists/musl/2026/11/19/8;
+Rich Felker will fix it with the analogue of 7d358599 (https://www.openwall.com/lists/musl/2026/11/20/11).
+Not in musl master as of 2026-12-09.
+
+musl-cross-make: our own patch, written as Rich described the fix; the
+regression shipped in 16.2.0-r5 and -r6 with upstream-41.  Drop it when
+musl master carries the fix.  Test: tests/c/printf.c.
+---
+diff --git a/src/stdio/vfwprintf.c b/src/stdio/vfwprintf.c
+--- a/src/stdio/vfwprintf.c
++++ b/src/stdio/vfwprintf.c
+@@ -199,8 +199,8 @@
+ 		if (*s=='*') {
+ 			if (iswdigit(s[1]) && s[2]=='$') {
+ 				l10n=1;
+-				nl_type[s[1]-'0'] = INT;
+-				w = nl_arg[s[1]-'0'].i;
++				if (!f) nl_type[s[1]-'0'] = INT, w = 0;
++				else w = nl_arg[s[1]-'0'].i;
+ 				s+=3;
+ 			} else if (!l10n) {
+ 				w = f ? va_arg(*ap, int) : 0;
+@@ -213,8 +213,8 @@
+ 		/* Read precision */
+ 		if (*s=='.' && s[1]=='*') {
+ 			if (isdigit(s[2]) && s[3]=='$') {
+-				nl_type[s[2]-'0'] = INT;
+-				p = nl_arg[s[2]-'0'].i;
++				if (!f) nl_type[s[2]-'0'] = INT, p = 0;
++				else p = nl_arg[s[2]-'0'].i;
+ 				s+=4;
+ 			} else if (!l10n) {
+ 				p = f ? va_arg(*ap, int) : 0;
